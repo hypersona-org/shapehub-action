@@ -1,0 +1,15 @@
+@prefix hsd:    <https://hypersona.org/sdk/domain#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix schema: <https://schema.org/> .
+@prefix :       <#> .
+
+# A synthetic package for the action's end-to-end test, sent only to the local stand-in service.
+:Card a hsd:Shape ;
+    hsd:name "Card" ;
+    rdfs:label "Card" ;
+    hsd:targetClass schema:CreativeWork ;
+    hsd:property :Card-name .
+
+:Card-name a hsd:Property ; rdfs:label "name" ; hsd:path schema:name ; hsd:datatype xsd:string ;
+    hsd:minCount 1 ; hsd:maxCount 1 .

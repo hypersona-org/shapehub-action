@@ -18,31 +18,130 @@ jobs:
           node-version: 24.20.0
       - run: npm test
 
-  # The action as a workflow uses it: action.yml, the node24 runtime and the outputs, against production with no key.
-  action:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - id: shapes
-        uses: ./
+      - name: actionlint
+        run: docker run --rm --volume "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
+
+  # The action as a workflow uses it, on each runner system: action.yml, the node24 runtime, the real SDK CLI from
+  # test/e2e/package-lock.json, and a stand-in ShapeHub on localhost that logs every request.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: http://localhost:8787
+      LOG: stand-in.log
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          base: https://app.hypersona.org
-          mode: status
-          working-directory: test/fixture
-      - name: The outputs are set
-        env:
-          MODE: ${{ steps.shapes.outputs.mode }}
-          STATUS: ${{ steps.shapes.outputs.status }}
-          ADDRESS: ${{ steps.shapes.outputs.address }}
+          node-version: 24.20.0
+      - run: npm ci --ignore-scripts
+        working-directory: test/e2e
+      - name: Start the stand-in ShapeHub
         run: |
-          test "$MODE" = status
-          test "$STATUS" = absent
-          test "$ADDRESS" = https://app.hypersona.org/shapes/ada/board/1.0.0
-      - id: fork
+          node test/e2e/stand-in.mjs 8787 "$LOG" &
+          for attempt in $(seq 1 20); do
+            if curl -s -o /dev/null "$BASE/shapes/ada/board/1.0.0"; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+      - id: nokey
         name: Without a key nothing is sent
         uses: ./
         with:
-          base: https://app.hypersona.org
+          base: ${{ env.BASE }}
           mode: draft
-          working-directory: test/fixture
-      - run: test "${{ steps.fork.outputs.mode }}" = skipped
+          working-directory: test/e2e
+      - id: wrong
+        name: A refused key fails the step
+        continue-on-error: true
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          publish-key: hsp_wrong
+          mode: check
+          working-directory: test/e2e
+      - id: unsafe
+        name: An http address elsewhere is refused before anything is sent
+        continue-on-error: true
+        uses: ./
+        with:
+          base: http://example.com
+          publish-key: hsp_e2e
+          mode: check
+          working-directory: test/e2e
+
+      - id: check
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          publish-key: hsp_e2e
+          mode: check
+          working-directory: test/e2e
+      - id: draft
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          publish-key: hsp_e2e
+          mode: draft
+          working-directory: test/e2e
+      - id: release
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          publish-key: hsp_e2e
+          mode: release
+          working-directory: test/e2e
+      - id: again
+        name: A published version is left alone
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          publish-key: hsp_e2e
+          mode: release
+          working-directory: test/e2e
+      - id: status
+        uses: ./
+        with:
+          base: ${{ env.BASE }}
+          mode: status
+          working-directory: test/e2e
+      - name: Each step did what it should
+        env:
+          RESULTS: |
+            nokey ${{ steps.nokey.outcome }} ${{ steps.nokey.outputs.mode }} -
+            check ${{ steps.check.outcome }} ${{ steps.check.outputs.mode }} ${{ steps.check.outputs.status }}
+            draft ${{ steps.draft.outcome }} ${{ steps.draft.outputs.mode }} ${{ steps.draft.outputs.status }}
+            release ${{ steps.release.outcome }} ${{ steps.release.outputs.mode }} ${{ steps.release.outputs.status }}
+            again ${{ steps.again.outcome }} ${{ steps.again.outputs.mode }} ${{ steps.again.outputs.status }}
+            status ${{ steps.status.outcome }} ${{ steps.status.outputs.mode }} ${{ steps.status.outputs.status }}
+            wrong ${{ steps.wrong.outcome }}
+            unsafe ${{ steps.unsafe.outcome }}
+          ADDRESS: ${{ steps.release.outputs.address }}
+        run: |
+          expected='nokey success skipped -
+          check success check absent
+          draft success draft draft
+          release success release published
+          again success release published
+          status success status published
+          wrong failure
+          unsafe failure'
+          diff <(echo "$expected") <(echo "$RESULTS" | sed '/^$/d')
+          test "$ADDRESS" = "$BASE/shapes/ada/board/1.0.0"
+          echo "Requests the stand-in received:"
+          cat "$LOG"
+          # The version record is read without the key, and nothing reached any other address.
+          if grep -E '^GET /shapes/ada/board/1.0.0 (key|wrong-key)$' "$LOG"; then exit 1; fi
+          grep -q '^PUT /shapes/ada/board/1.0.0 key$' "$LOG"
+          test "$(grep -c '^PATCH /shapes/ada/board/1.0.0 key$' "$LOG")" = 1
