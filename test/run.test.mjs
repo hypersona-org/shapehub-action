@@ -172,6 +172,12 @@ describe('main', () => {
     assert.deepEqual(r.calls, [])
   })
 
+  it('refuses a manifest path the Windows shell would read', async () => {
+    const r = await step({ inputs: { manifest: 'hypersona.json & calc' } })
+    assert.equal(r.code, 1)
+    assert.deepEqual(r.calls, [])
+  })
+
   it('reports the status without a key', async () => {
     const r = await step({ inputs: { mode: 'status', 'publish-key': '' }, status: 'draft' })
     assert.equal(r.code, 0)

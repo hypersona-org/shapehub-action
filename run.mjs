@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 
 export const MODES = ['auto', 'check', 'draft', 'release', 'status']
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const SAFE_ARG = /^[0-9A-Za-z@._/\\-]+$/
 
 /** An input as GitHub passes it to a JavaScript action, trimmed, or the fallback when it is empty. */
 export function input(env, name, fallback = '') {
@@ -73,7 +74,11 @@ export function cliCommand(sdkVersion, args) {
 }
 
 function defaultRun(command, args, options) {
-  const result = spawnSync(command, args, { ...options, stdio: 'inherit' })
+  // On Windows npx is npx.cmd, which Node starts only through the shell. Every argument is a fixed word, an exact
+  // version or a manifest path that SAFE_ARG allows, so the shell sees nothing it would read as syntax.
+  const windows = process.platform === 'win32'
+  if (windows && !args.every((arg) => SAFE_ARG.test(arg))) throw new Error('An argument for the CLI holds a character the Windows shell would read.')
+  const result = spawnSync(command, args, { ...options, stdio: 'inherit', shell: windows })
   if (result.error) throw result.error
   return result.status ?? 1
 }
@@ -102,6 +107,7 @@ export async function main(deps = {}) {
     const mode = resolveMode(input(env, 'mode', 'auto'), env, event)
     const cwd = resolve(env.GITHUB_WORKSPACE ?? process.cwd(), input(env, 'working-directory', '.'))
     const manifestFile = input(env, 'manifest', 'hypersona.json')
+    if (!SAFE_ARG.test(manifestFile)) throw new Error('manifest is a path of letters, digits, dots, dashes, underscores and slashes.')
     const manifest = JSON.parse(readFileSync(resolve(cwd, manifestFile), 'utf8'))
     const sdkVersion = input(env, 'sdk-version')
     const verify = input(env, 'verify-bindings', 'false') === 'true'
