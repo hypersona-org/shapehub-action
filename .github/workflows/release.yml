@@ -1,0 +1,67 @@
+name: Release
+
+# release-please keeps one release pull request open on main, from the Conventional Commits since the last release.
+# Merging it tags vX.Y.Z and makes the GitHub release. This workflow then moves the major tag (v1) to that commit, so
+# `uses: hypersona-org/shapehub-action@v1` follows every release of that major. "Run workflow" with a release tag
+# points its major tag at it again, for the first v1 or to roll back.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing release tag, such as v1.0.0, to point its major tag at
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  major-tag:
+    needs: release-please
+    if: always() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: major-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Point the major tag at the release
+        run: |
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a release tag such as v1.0.0."
+            exit 1
+          fi
+          major="v${BASH_REMATCH[1]}"
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag --force --annotate "$major" "$commit" --message "$major points at $TAG"
+          git push --force origin "refs/tags/$major"
+          echo "$major now points at $TAG ($commit)." >> "$GITHUB_STEP_SUMMARY"

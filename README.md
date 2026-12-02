@@ -108,13 +108,21 @@ jobs:
 - The status of a version is read by its address without the key.
 - A publish key can check and publish packages under your developer name. It cannot read or change anyone's data.
 
+## Versions
+
+`@v1` follows every 1.x release. Releases are made by [release-please](https://github.com/googleapis/release-please) from Conventional Commits: merging its release pull request tags `vX.Y.Z`, makes the GitHub release, and moves `v1` to it. To take each change only after you read it, pin the commit instead, and let Dependabot propose updates:
+
+```yaml
+- uses: hypersona-org/shapehub-action@<commit sha> # v1.0.0
+```
+
 ## Develop
 
 ```shell
 npm test
 ```
 
-The tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key.
+The unit tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key. The Test workflow also runs the action as a workflow uses it, on Linux, macOS and Windows: with the real SDK CLI from `test/e2e`, against a stand-in ShapeHub on localhost, through check, draft, release, an already published version, status, a refused key and an address that is not https. actionlint checks the workflows.
 
 ## License
 
