@@ -23,7 +23,7 @@ A version that is already published is left alone, so a push after the release p
 
 ## Before you start
 
-1. Describe your package under `publish` in `hypersona.json`, with your developer name in `developer`. `hypersona init --publish <name>` writes both.
+1. Describe your package under `publish` in `hypersona.json` (`name`, `version`, `files`), with your developer name in `developer`. `npx hypersona shapes init shapes/<name>.ttl --developer <you> --package <name>` writes a package file to start from.
 2. Make a publish key at Publish keys in the developer area (`/admin/developer/publish-keys`). It is shown once, as `hsp_...`. Every key ends, after 1 to 365 days, so make a new one before then and replace the secret.
 3. Keep the key in a repository secret, such as `HYPERSONA_PUBLISH_TOKEN`.
 4. Install the SDK in your project (`npm install --save-dev @hypersona-org/sdk`) and run `npm ci` before the step, or name a version with `sdk-version`.
