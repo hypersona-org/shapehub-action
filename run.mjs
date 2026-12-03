@@ -57,6 +57,25 @@ export function versionAddress(base, manifest) {
   return `${base.replace(/\/+$/, '')}/shapes/${encodeURIComponent(developer)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
 }
 
+/** ShapeHub's own address for the hosted services (THU-860). Any other Hypersona serves ShapeHub at {base}/shapes. */
+const HUBS = new Map([
+  ['https://app.hypersona.org', 'https://shapehub.org'],
+  ['https://app.staging.hypersona.org', 'https://staging.shapehub.org'],
+])
+
+/**
+ * The address the version is known by: at ShapeHub's own address when the manifest names the package there
+ * ("address": "shapehub" under "publish") and the service has one, else the address under the service. Its status is
+ * read under the service either way, which serves both.
+ */
+export function publishedAddress(base, manifest) {
+  const under = versionAddress(base, manifest)
+  const hub = HUBS.get(base.replace(/\/+$/, ''))
+  if (!under || !hub || manifest.publish?.address !== 'shapehub') return under
+  const { name, version } = manifest.publish
+  return `${hub}/${encodeURIComponent(manifest.developer)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
+}
+
 /** Draft, published or absent. A version's record is read by its address without a credential. */
 export async function probe(address, fetchImpl = fetch) {
   const response = await fetchImpl(address, { headers: { Accept: 'application/json' }, redirect: 'error' })
@@ -134,7 +153,8 @@ export async function main(deps = {}) {
 
     const address = versionAddress(base, manifest)
     const before = address ? await probe(address, fetchImpl) : 'absent'
-    if (address) output('address', address)
+    const shown = publishedAddress(base, manifest)
+    if (shown) output('address', shown)
     const label = `${manifest.publish.name} ${manifest.publish.version}`
 
     if (mode === 'status') {
@@ -146,7 +166,7 @@ export async function main(deps = {}) {
 
     let after = before
     if (before === 'published') {
-      log(`${label} is already published at ${address}. A version never changes, so there is nothing to ${mode}.`)
+      log(`${label} is already published at ${shown}. A version never changes, so there is nothing to ${mode}.`)
     }
     else {
       log(`${mode} ${label} on ${base} (now ${before})`)

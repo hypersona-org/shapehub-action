@@ -103,13 +103,13 @@ To release, tag the commit and push the tag: `git tag v0.1.0 && git push origin 
 | Output | Value |
 | --- | --- |
 | `mode` | What the step did: `check`, `draft`, `release`, `status`, or `skipped`. |
-| `address` | `{base}/shapes/{developer}/{package}/{version}`. |
+| `address` | The version's address: `https://shapehub.org/{developer}/{package}/{version}` for a package whose manifest has `"address": "shapehub"` under `publish`, which `hypersona init --publish` writes. A package first published without it keeps `{base}/shapes/{developer}/{package}/{version}`. |
 | `status` | The version's status at the end: `draft`, `published` or `absent`. |
 
 ## How the key stays safe
 
 - The key goes to the CLI in its environment, never on a command line, and the runner masks it in the log.
-- The step refuses any `base` that is not https, and the CLI follows no redirect, so the key reaches only the service you named.
+- The step refuses any `base` that is not https, and the CLI follows no redirect, so the key reaches only the service you named, at `{base}/shapes` or at ShapeHub's own address for that service (`https://shapehub.org` for `https://app.hypersona.org`).
 - The address the key goes to comes from `base`, never from `hypersona.json`, so a change to the manifest in a pull request cannot send it elsewhere.
 - With `sdk-version` empty, the key reaches the CLI your project installs, which a pull request can change through `package.json` or the lockfile. On pull requests, pin `sdk-version` so the key only reaches the published SDK.
 - The status of a version is read by its address without the key.

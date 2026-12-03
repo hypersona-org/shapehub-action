@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cliCommand, main, resolveMode, safeBase, versionAddress } from '../run.mjs'
+import { cliCommand, main, publishedAddress, resolveMode, safeBase, versionAddress } from '../run.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = join(here, 'fixture')
@@ -78,6 +78,14 @@ describe('safeBase', () => {
 describe('versionAddress and cliCommand', () => {
   it('builds the address from the manifest', () => {
     assert.equal(versionAddress(BASE + '/', { developer: 'ada', publish: { name: 'board', version: '1.0.0' } }), ADDRESS)
+  })
+  it('names the version at ShapeHub when the manifest says so and the service has a ShapeHub address', () => {
+    const manifest = { developer: 'ada', publish: { name: 'board', version: '1.0.0', address: 'shapehub' } }
+    assert.equal(publishedAddress('https://app.hypersona.org/', manifest), 'https://shapehub.org/ada/board/1.0.0')
+    assert.equal(publishedAddress('https://app.staging.hypersona.org', manifest), 'https://staging.shapehub.org/ada/board/1.0.0')
+    assert.equal(publishedAddress('http://localhost:8080', manifest), 'http://localhost:8080/shapes/ada/board/1.0.0')
+    assert.equal(publishedAddress('https://app.hypersona.org', { developer: 'ada', publish: { name: 'board', version: '1.0.0' } }), 'https://app.hypersona.org/shapes/ada/board/1.0.0')
+    assert.equal(publishedAddress('https://app.hypersona.org', { publish: { name: 'board', version: '1.0.0', address: 'shapehub' } }), undefined)
   })
   it('answers undefined without a developer', () => {
     assert.equal(versionAddress(BASE, { publish: { name: 'board', version: '1.0.0' } }), undefined)

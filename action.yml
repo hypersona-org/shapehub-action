@@ -46,7 +46,7 @@ outputs:
   mode:
     description: What the step did, check, draft, release or status, or skipped.
   address:
-    description: The version's address, {base}/shapes/{developer}/{package}/{version}.
+    description: The version's address, https://shapehub.org/{developer}/{package}/{version} for a package named at ShapeHub, else {base}/shapes/{developer}/{package}/{version}.
   status:
     description: The version's status at the end, draft, published or absent.
 
