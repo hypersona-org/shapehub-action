@@ -126,6 +126,9 @@ To release, tag the commit and push the tag: `git tag v0.1.0 && git push origin 
 ## Develop
 
 ```shell
+npm ci
+npm run lint       # ESLint
+npm run typecheck  # tsc checks run.mjs as JavaScript
 npm test
 ```
 

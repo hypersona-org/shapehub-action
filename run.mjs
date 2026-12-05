@@ -81,7 +81,7 @@ export async function probe(address, fetchImpl = fetch) {
   const response = await fetchImpl(address, { headers: { Accept: 'application/json' }, redirect: 'error' })
   if (response.status === 404) return 'absent'
   if (response.status !== 200) throw new Error(`${address} answered ${response.status}.`)
-  const body = await response.json()
+  const body = /** @type {{ status?: string }} */ (await response.json())
   return body.status === 'published' ? 'published' : 'draft'
 }
 

@@ -8,6 +8,15 @@
     "node": ">=22"
   },
   "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "typescript": "~6.0"
   }
 }
