@@ -143,6 +143,8 @@ const list = (value) => (Array.isArray(value) ? value : [])
 export function cell(text) {
   const value = clean(text ?? '').trim()
   return value === '' ? '-' : value.replace(/\\/g, '\\\\').replace(/\|/g, String.raw`\|`).replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    // A link or an image quoted from a package file stays text.
+    .replace(/[[\]!]/g, (ch) => '\\' + ch)
 }
 
 const code = (text) => `\`${clean(text).replace(/`/g, "'")}\``

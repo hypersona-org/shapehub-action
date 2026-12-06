@@ -373,6 +373,7 @@ describe('report helpers', () => {
     assert.equal(clean('a\tb\nc', true), 'a\tb\nc')
     assert.equal(cell('a | <b>'), String.raw`a \| &lt;b&gt;`)
     assert.equal(cell(null), '-')
+    assert.equal(cell('![x](https://example.org/a.png)'), String.raw`\!\[x\](https://example.org/a.png)`)
     assert.equal(logLine('::error::x'), ' ::error::x')
   })
 
