@@ -2,5 +2,7 @@
   "name": "shapehub-action-e2e",
   "private": true,
   "version": "0.0.0",
-  "devDependencies": { "@hypersona-org/sdk": "0.2.0" }
+  "devDependencies": {
+    "@hypersona-org/sdk": "0.7.0"
+  }
 }
