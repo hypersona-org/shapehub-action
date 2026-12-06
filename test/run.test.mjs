@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { cliCommand, main, publishedAddress, resolveMode, safeBase, versionAddress } from '../run.mjs'
+import { annotations, atLeast, cell, clean, locate, logLine, parseAnswer, sdkVersionOf, summary } from '../report.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = join(here, 'fixture')
@@ -20,10 +21,12 @@ function workspace(event) {
 }
 
 /** Runs main with a fake CLI and a fake service: `status` is what the version's address answers. */
-async function step({ inputs = {}, event = 'push', ref = 'refs/heads/main', status = 404, cliCodes = {}, payload } = {}) {
-  const { eventPath, outputPath } = workspace(payload)
+async function step({ inputs = {}, event = 'push', ref = 'refs/heads/main', status = 404, cliCodes = {}, cliOut = {}, payload } = {}) {
+  const { dir, eventPath, outputPath } = workspace(payload)
+  const summaryPath = join(dir, 'summary.md')
   const env = {
     GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_EVENT_PATH: eventPath, GITHUB_OUTPUT: outputPath, GITHUB_WORKSPACE: fixture,
+    GITHUB_STEP_SUMMARY: summaryPath, GITHUB_SHA: '1a2b3c4d5e6f',
     INPUT_BASE: BASE, 'INPUT_PUBLISH-KEY': 'hsp_test', INPUT_MODE: 'auto', INPUT_MANIFEST: 'hypersona.json',
     'INPUT_WORKING-DIRECTORY': '.', 'INPUT_SDK-VERSION': '', 'INPUT_VERIFY-BINDINGS': 'false', 'INPUT_WAIT-SECONDS': '60',
   }
@@ -38,9 +41,10 @@ async function step({ inputs = {}, event = 'push', ref = 'refs/heads/main', stat
     log: (line) => lines.push(line),
     run: (command, argv, options) => {
       const cmd = argv.slice(argv.indexOf('shapes') + 1, argv.indexOf('--manifest')).join(' ')
-      calls.push({ command, cmd, argv, env: options.env })
+      calls.push({ command, cmd, argv, env: options.env, capture: options.capture })
       const queue = codes[cmd]
-      return Array.isArray(queue) ? (queue.length ? queue.shift() : 0) : (queue ?? 0)
+      const code = Array.isArray(queue) ? (queue.length ? queue.shift() : 0) : (queue ?? 0)
+      return cmd in cliOut ? { code, stdout: cliOut[cmd] } : code
     },
     sleep: async () => {},
     fetch: async (url, init) => {
@@ -51,7 +55,8 @@ async function step({ inputs = {}, event = 'push', ref = 'refs/heads/main', stat
     },
     onOutputs: (o) => { outputs = o },
   })
-  return { code, calls, fetched, lines, outputs, file: existsSync(outputPath) ? readFileSync(outputPath, 'utf8') : '' }
+  const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
+  return { code, calls, fetched, lines, outputs, file: read(outputPath), summary: read(summaryPath) }
 }
 
 describe('resolveMode', () => {
@@ -254,5 +259,136 @@ describe('as GitHub runs it', () => {
       `shapes release --manifest hypersona.json | ${base} | hsp_test`,
     ])
     assert.match(readFileSync(outputPath, 'utf8'), /status=published/)
+  })
+})
+
+/** What the CLI prints under --json, as SDK 0.7.0 does. */
+const answer = (fields) => JSON.stringify({ ok: true, messages: [], durationMs: 1234, ...fields })
+
+describe('what the step shows', () => {
+  const newSdk = { 'sdk-version': '0.7.0' }
+
+  it('asks a CLI that knows --json for its answer, and folds its lines into a group', async () => {
+    const r = await step({ inputs: newSdk, cliOut: { 'publish --draft': answer({ messages: ['✓ Draft saved: board 1.0.0', '  Only your account can use it.'], status: 'draft' }) } })
+    assert.equal(r.code, 0)
+    assert.equal(r.calls[0].argv.at(-1), '--json')
+    assert.equal(r.calls[0].capture, true)
+    const group = r.lines.indexOf('::group::hypersona publish --draft')
+    assert.ok(group >= 0)
+    assert.deepEqual(r.lines.slice(group + 1, group + 4), ['✓ Draft saved: board 1.0.0', '  Only your account can use it.', '::endgroup::'])
+    assert.equal(r.lines.at(-1), '✓ Draft saved: board 1.0.0 (draft)')
+  })
+
+  it('runs an older CLI as before, without --json, and still writes the summary', async () => {
+    const r = await step({ inputs: { 'sdk-version': '0.2.0' } })
+    assert.equal(r.code, 0)
+    assert.ok(!r.calls[0].argv.includes('--json'))
+    assert.equal(r.calls[0].capture, false)
+    assert.ok(!r.lines.some((l) => l.startsWith('::group::')))
+    assert.match(r.summary, /^### ✓ Draft saved: board 1\.0\.0$/m)
+    assert.match(r.summary, /\| Status \| absent → draft \|/)
+    assert.match(r.summary, /\| Trigger \| push of main at 1a2b3c4 \|/)
+    assert.match(r.summary, /git tag v1\.0\.0 && git push origin v1\.0\.0/)
+  })
+
+  it('puts each finding on the line of the package file that names it', async () => {
+    const failed = answer({
+      ok: false, messages: ['✗ board 1.0.0 has 1 error and 1 hint'],
+      errors: [{ code: 'no_path', message: 'The property name of the shape Card has no hsd:path.', shape: 'Card', property: 'name' }],
+      hints: [{ code: 'no_description', message: 'Card has no description.', shape: 'Card', property: null }],
+      error: { code: 'failed', message: '' },
+    })
+    const r = await step({ inputs: newSdk, event: 'pull_request', ref: 'refs/pull/1/merge', cliCodes: { check: 1 }, cliOut: { check: failed } })
+    assert.equal(r.code, 1)
+    assert.ok(r.lines.includes('::error file=shape/board.ttl,line=14,title=ShapeHub no_path::The property name of the shape Card has no hsd:path.'))
+    assert.ok(r.lines.includes('::warning file=shape/board.ttl,line=8,title=ShapeHub no_description::Card has no description.'))
+    assert.equal(r.lines.at(-1), '✗ Check failed: board 1.0.0')
+    assert.match(r.summary, /^### ✗ Check failed: board 1\.0\.0$/m)
+    assert.match(r.summary, /\| ✗ \| no_path \| The property name of the shape Card has no hsd:path\. \| Card\.name \|/)
+    assert.match(r.summary, /\| ! \| no_description \|/)
+    assert.match(r.summary, /<details><summary>Command output<\/summary>/)
+    assert.match(r.summary, /\| Trigger \| pull request #1 at 1a2b3c4 \|/)
+  })
+
+  it('lists the changes since the previous version', async () => {
+    const changes = [{ shape: 'Card', property: 'title', change: 'added', was: null, now: 'xsd:string' }]
+    const r = await step({ inputs: newSdk, cliOut: { 'publish --draft': answer({ previous: '0.9.0', changes }) } })
+    assert.match(r.summary, /#### Changes since 0\.9\.0/)
+    assert.match(r.summary, /\| added \| Card \| title \| - \| xsd:string \|/)
+  })
+
+  it('never lets a line from the CLI become a workflow command', async () => {
+    const r = await step({ inputs: newSdk, cliOut: { 'publish --draft': answer({ messages: ['::add-mask::x', `bad\u001b[31mred`] }) } })
+    assert.ok(r.lines.includes(' ::add-mask::x'))
+    assert.ok(r.lines.includes('bad[31mred'))
+  })
+
+  it('says why nothing was sent', async () => {
+    const r = await step({ inputs: { 'publish-key': '' } })
+    assert.match(r.summary, /### ✓ Nothing sent: board 1\.0\.0/)
+    assert.match(r.summary, /No publish key/)
+  })
+
+  it('says a released version was left alone', async () => {
+    const r = await step({ status: 'published' })
+    assert.match(r.summary, /### ✓ Already released: board 1\.0\.0/)
+    assert.match(r.summary, /\| Status \| published \|/)
+  })
+
+  it('writes a summary when the step stops on a wrong input', async () => {
+    const r = await step({ inputs: { 'wait-seconds': 'soon' } })
+    assert.equal(r.code, 1)
+    assert.match(r.summary, /### ✗ The step stopped/)
+    assert.match(r.summary, /wait-seconds is a whole number/)
+  })
+})
+
+describe('report helpers', () => {
+  it('compares versions', () => {
+    assert.ok(atLeast('0.3.0', '0.3.0'))
+    assert.ok(atLeast('0.10.0', '0.3.0'))
+    assert.ok(atLeast('1.0.0-rc.1', '0.3.0'))
+    assert.ok(!atLeast('0.2.9', '0.3.0'))
+  })
+
+  it('finds the installed SDK above the working directory', () => {
+    const files = { '/repo/node_modules/@hypersona-org/sdk/package.json': '{"version":"0.6.0"}' }
+    const read = (file) => {
+      if (file in files) return files[file]
+      throw new Error('missing')
+    }
+    assert.equal(sdkVersionOf('', '/repo/app', read), '0.6.0')
+    assert.equal(sdkVersionOf('0.7.0', '/repo/app', read), '0.7.0')
+    assert.equal(sdkVersionOf('', '/elsewhere', read), undefined)
+  })
+
+  it('reads the answer after lines npx printed first, and nothing from plain lines', () => {
+    assert.deepEqual(parseAnswer('npm notice\n{"ok":true}'), { ok: true })
+    assert.equal(parseAnswer('✓ Checked'), undefined)
+    assert.equal(parseAnswer(''), undefined)
+  })
+
+  it('cleans text and table cells', () => {
+    assert.equal(clean('a\u0007b\nc'), 'ab c')
+    assert.equal(clean('a\tb\nc', true), 'a\tb\nc')
+    assert.equal(cell('a | <b>'), String.raw`a \| &lt;b&gt;`)
+    assert.equal(cell(null), '-')
+    assert.equal(logLine('::error::x'), ' ::error::x')
+  })
+
+  it('places a finding about the whole package on the only file, without a line', () => {
+    assert.deepEqual(locate({ code: 'invalid_slug', message: 'x' }, [{ path: 'shape/a.ttl', text: '' }]), { file: 'shape/a.ttl' })
+    assert.deepEqual(locate({ code: 'invalid_slug', message: 'x' }, []), {})
+  })
+
+  it('escapes what GitHub reads in an annotation', () => {
+    const [line] = annotations({ errors: [{ code: 'a,b', message: '100% wrong\nreally' }] }, [])
+    assert.equal(line, '::error title=ShapeHub a%2Cb::100%25 wrong%0Areally')
+  })
+
+  it('shows the status alone for a status run', () => {
+    const text = summary({ mode: 'status', label: 'board 1.0.0', base: BASE, before: 'draft', after: 'draft', ok: true, title: 'Status: board 1.0.0', next: '' }, {})
+    assert.match(text, /\| Status \| draft \|/)
+    assert.ok(!text.includes('**Next:**'))
   })
 })

@@ -85,6 +85,16 @@ jobs:
 
 To release, tag the commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`. The tag names the release, but the version comes from `publish.version` in `hypersona.json`, so change that first.
 
+## What the step shows
+
+Each run reports in three places, so a reader finds the result without opening the log:
+
+- **The job summary.** A short page on the run: the result (`✓ Draft saved: pantry 0.1.0`), the status before and after, the address, the service and what started the run. When the check finds problems it lists them with their code and the shape they are about, then the changes since the previous version and the next step, such as the tag to push for a release. The full command output is folded at the end.
+- **Annotations.** Each error and hint from ShapeHub becomes an error or warning on the package file, on the line that declares the shape or property it names, so a pull request shows it beside the code. A finding about the whole package goes on the file without a line.
+- **The log.** The CLI's lines are folded into a group per command, and the step ends with one line that says what happened.
+
+The step reads the CLI's answer with `hypersona --json`, which SDK 0.3.0 and later understand; findings and changes in the summary and the annotations need the SDK release after 0.6.0. With an older SDK the step runs the CLI as before and still writes the summary from what it knows. The action never comments on a pull request, so it needs no write permission.
+
 ## Inputs
 
 | Input | Default | What it does |
@@ -132,7 +142,7 @@ npm run typecheck  # tsc checks run.mjs as JavaScript
 npm test
 ```
 
-The unit tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key. The Test workflow also runs the action as a workflow uses it, on Linux, macOS and Windows: with the real SDK CLI from `test/e2e`, against a stand-in ShapeHub on localhost, through check, draft, release, an already published version, status, a refused key and an address that is not https. actionlint checks the workflows.
+`run.mjs` runs the step; `report.mjs` turns the CLI's answer into the log groups, annotations and job summary. The unit tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key. The Test workflow also runs the action as a workflow uses it, on Linux, macOS and Windows: with the real SDK CLI from `test/e2e`, against a stand-in ShapeHub on localhost, through check, draft, release, an already published version, status, a refused key and an address that is not https. actionlint checks the workflows.
 
 ## License
 

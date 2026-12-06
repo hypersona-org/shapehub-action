@@ -5,6 +5,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { JSON_SINCE, TITLES, annotations, atLeast, logLine, packageFiles, parseAnswer, sdkVersionOf, summary } from './report.mjs'
 
 export const MODES = ['auto', 'check', 'draft', 'release', 'status']
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -97,10 +98,19 @@ function defaultRun(command, args, options) {
   // version or a manifest path that SAFE_ARG allows, so the shell sees nothing it would read as syntax.
   const windows = process.platform === 'win32'
   if (windows && !args.every((arg) => SAFE_ARG.test(arg))) throw new Error('An argument for the CLI holds a character the Windows shell would read.')
-  const result = spawnSync(command, args, { ...options, stdio: 'inherit', shell: windows })
+  // With --json the CLI's answer is read from stdout; what it writes to stderr, and npx's own lines, still show.
+  const { capture, ...rest } = options
+  const stdio = capture ? ['inherit', 'pipe', 'inherit'] : 'inherit'
+  const result = spawnSync(command, args, { ...rest, stdio, shell: windows, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
   if (result.error) throw result.error
-  return result.status ?? 1
+  return { code: result.status ?? 1, stdout: result.stdout ?? '' }
 }
+
+/** What a run answers: an exit code, or the code and what the CLI wrote to stdout. */
+const ran = (value) => (typeof value === 'number' ? { code: value, stdout: '' } : { code: value.code, stdout: value.stdout ?? '' })
+
+/** A summary is at most 1 MiB, so keep the end of a long output. */
+const MAX_MESSAGES = 400
 
 /**
  * Runs the step and answers its exit code. Everything it touches comes in through `deps`, so tests run it without a
@@ -117,14 +127,24 @@ export async function main(deps = {}) {
     outputs[key] = value
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`)
   }
+  // What the job summary shows; filled in as the step learns it.
+  /** @type {Record<string, any> & { answers: object[], messages: string[] }} */
+  const shown = { answers: [], messages: [] }
+  const finish = (fields, code) => {
+    Object.assign(shown, fields)
+    writeSummary(env, shown, log)
+    return code
+  }
   try {
     const base = input(env, 'base').replace(/\/+$/, '')
     const key = input(env, 'publish-key')
     if (key) log(`::add-mask::${key}`)
     if (!safeBase(base)) throw new Error('base is an https address with no user, query or fragment, such as https://app.hypersona.org.')
+    shown.base = base
     const event = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : undefined
     const mode = resolveMode(input(env, 'mode', 'auto'), env, event)
-    const cwd = resolve(env.GITHUB_WORKSPACE ?? process.cwd(), input(env, 'working-directory', '.'))
+    const workspace = env.GITHUB_WORKSPACE ?? process.cwd()
+    const cwd = resolve(workspace, input(env, 'working-directory', '.'))
     const manifestFile = input(env, 'manifest', 'hypersona.json')
     if (!SAFE_ARG.test(manifestFile)) throw new Error('manifest is a path of letters, digits, dots, dashes, underscores and slashes.')
     const manifest = JSON.parse(readFileSync(resolve(cwd, manifestFile), 'utf8'))
@@ -132,41 +152,63 @@ export async function main(deps = {}) {
     const verify = input(env, 'verify-bindings', 'false') === 'true'
     const waitSeconds = Number(input(env, 'wait-seconds', '60'))
     if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 600) throw new Error('wait-seconds is a whole number from 0 to 600.')
+    const installed = sdkVersionOf(sdkVersion, cwd)
+    const asJson = installed !== undefined && EXACT_VERSION.test(installed) && atLeast(installed, JSON_SINCE)
+    const files = asJson ? packageFiles(manifest, cwd, workspace) : []
 
     const cliEnv = { ...env, HYPERSONA_BASE_URL: base, HYPERSONA_PUBLISH_TOKEN: key }
     const cli = (...args) => {
-      const [command, argv] = cliCommand(sdkVersion, ['shapes', ...args, '--manifest', manifestFile])
-      return run(command, argv, { cwd, env: cliEnv })
+      const [command, argv] = cliCommand(sdkVersion, ['shapes', ...args, '--manifest', manifestFile, ...(asJson ? ['--json'] : [])])
+      const { code, stdout } = ran(run(command, argv, { cwd, env: cliEnv, capture: asJson }))
+      if (asJson) show(`hypersona ${args.join(' ')}`, stdout, code)
+      return code
     }
+    const show = (title, stdout, code) => {
+      const answer = parseAnswer(stdout)
+      const lines = answer ? [...list(answer.messages), ...list(answer.warnings)] : stdout.split(/\r?\n/).filter(Boolean)
+      if (answer && code !== 0 && answer.error?.message) lines.push(...String(answer.error.message).split('\n'))
+      log(`::group::${title}`)
+      for (const line of lines) log(logLine(line))
+      log('::endgroup::')
+      for (const line of annotations(answer, files)) log(line)
+      if (answer) shown.answers.push(answer)
+      shown.messages.push(`$ ${title}`, ...lines)
+      if (shown.messages.length > MAX_MESSAGES) shown.messages.splice(0, shown.messages.length - MAX_MESSAGES)
+    }
+
+    const label = `${manifest.publish?.name} ${manifest.publish?.version}`
+    Object.assign(shown, { mode, label, version: manifest.publish?.version })
 
     if (mode === 'skip') {
       log('::notice::auto sends nothing on pull_request_target, which runs with your secrets. Set mode to check to check there.')
       output('mode', 'skipped')
-      return 0
+      return finish({ ok: true, title: `Nothing sent: ${label}`, next: 'Set `mode: check` to check on `pull_request_target`.' }, 0)
     }
 
     if (!key && mode !== 'status') {
       log(`::notice::No publish key, so nothing was sent to ${base}. A pull request from a fork gets no secrets.`)
       output('mode', 'skipped')
-      return 0
+      return finish({ ok: true, title: `Nothing sent: ${label}`, next: 'No publish key. A pull request from a fork gets no secrets; otherwise set `publish-key`.' }, 0)
     }
 
     const address = versionAddress(base, manifest)
     const before = address ? await probe(address, fetchImpl) : 'absent'
-    const shown = publishedAddress(base, manifest)
-    if (shown) output('address', shown)
-    const label = `${manifest.publish.name} ${manifest.publish.version}`
+    const where = publishedAddress(base, manifest)
+    if (where) output('address', where)
+    Object.assign(shown, { address: where, before, after: before })
 
     if (mode === 'status') {
       log(`${label} on ${base}: ${before}`)
       output('mode', 'status')
       output('status', before)
-      return 0
+      return finish({ ok: true, title: `Status: ${label}`, next: '' }, 0)
     }
 
     let after = before
     if (before === 'published') {
-      log(`${label} is already published at ${shown}. A version never changes, so there is nothing to ${mode}.`)
+      log(`${label} is already published at ${where}. A version never changes, so there is nothing to ${mode}.`)
+      shown.title = `Already released: ${label}`
+      shown.next = 'Nothing was sent. Bump `publish.version` in hypersona.json for the next version.'
     }
     else {
       log(`${mode} ${label} on ${base} (now ${before})`)
@@ -180,13 +222,15 @@ export async function main(deps = {}) {
       if (code !== 0) {
         output('mode', mode)
         output('status', before)
-        return code
+        headline(log, false, `${TITLES[mode]?.fail ?? mode}: ${label}`)
+        return finish({ ok: false }, code)
       }
       if (mode === 'draft') after = 'draft'
       if (mode === 'release') after = 'published'
     }
     output('mode', mode)
     output('status', after)
+    shown.after = after
 
     if (verify && mode !== 'check' && after === 'published') {
       // Each instance of the service learns a new version on its own, so a version released a moment ago can still
@@ -195,20 +239,41 @@ export async function main(deps = {}) {
       for (;;) {
         if (cli('pull', '--check') === 0) break
         if (Date.now() >= deadline) {
-          log(`::error::The bindings do not match what ${base} serves for ${label}. Run hypersona pull and commit the result.`)
-          return 1
+          const message = `The bindings do not match what ${base} serves for ${label}. Run hypersona pull and commit the result.`
+          log(`::error::${message}`)
+          return finish({ ok: false, title: `Bindings out of date: ${label}`, next: 'Run `npx hypersona pull` and commit the result.' }, 1)
         }
         await wait(10_000)
       }
     }
-    return 0
+    headline(log, true, shown.title ?? `${TITLES[mode]?.ok ?? mode}: ${label} (${after})`)
+    return finish({ ok: true }, 0)
   }
   catch (error) {
-    log(`::error::${error instanceof Error ? error.message : String(error)}`)
-    return 1
+    const message = error instanceof Error ? error.message : String(error)
+    log(`::error::${message}`)
+    return finish({ ok: false, title: 'The step stopped', next: message.replace(/\.$/, '') + '.', label: shown.label ?? '' }, 1)
   }
   finally {
     deps.onOutputs?.(outputs)
+  }
+}
+
+const list = (value) => (Array.isArray(value) ? value : [])
+
+/** The step's result as the last line of its log, where a reader looks first. */
+function headline(log, ok, text) {
+  log(`${ok ? '✓' : '✗'} ${text}`)
+}
+
+/** Appends the job summary. A summary that cannot be written never fails the step. */
+function writeSummary(env, shown, log) {
+  if (!env.GITHUB_STEP_SUMMARY || !shown.base) return
+  try {
+    appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary(shown, env)}\n`)
+  }
+  catch (error) {
+    log(`::warning::The job summary was not written: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
