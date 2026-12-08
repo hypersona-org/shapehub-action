@@ -3,6 +3,6 @@
   "private": true,
   "version": "0.0.0",
   "devDependencies": {
-    "@hypersona-org/sdk": "0.7.0"
+    "@hypersona-org/sdk": "0.8.0"
   }
 }
