@@ -1,3 +1,4 @@
 node_modules/
 !test/fixture/node_modules/
 stand-in.log
+coverage/

@@ -140,9 +140,10 @@ npm ci
 npm run lint       # ESLint
 npm run typecheck  # tsc checks run.mjs as JavaScript
 npm test
+npm run coverage   # the unit tests with coverage in coverage/lcov.info
 ```
 
-`run.mjs` runs the step; `report.mjs` turns the CLI's answer into the log groups, annotations and job summary. The unit tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key. The Test workflow also runs the action as a workflow uses it, on Linux, macOS and Windows: with the real SDK CLI from `test/e2e`, against a stand-in ShapeHub on localhost, through check, draft, release, an already published version, status, a refused key and an address that is not https. actionlint checks the workflows.
+`run.mjs` runs the step; `report.mjs` turns the CLI's answer into the log groups, annotations and job summary. The unit tests run the step with a stand-in CLI and a stand-in service, so they need no network and no key. The Test workflow also runs the action as a workflow uses it, on Linux, macOS and Windows: with the real SDK CLI from `test/e2e`, against a stand-in ShapeHub on localhost, through check, draft, release, an already published version, status, a refused key and an address that is not https. actionlint checks the workflows. The SonarQube Cloud workflow analyses every pull request and every push to `main` (project `hypersona-org_shapehub-action`, settings in `sonar-project.properties`) with the coverage of `npm run coverage`; it signs in with the workflow's own GitHub identity, so the repository holds no Sonar token.
 
 ## License
 

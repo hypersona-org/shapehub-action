@@ -10,7 +10,8 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include=run.mjs --test-coverage-include=report.mjs --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/*.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
