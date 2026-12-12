@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cliCommand, main, publishedAddress, resolveMode, safeBase, versionAddress } from '../run.mjs'
+import { cliCommand, main, publishedAddress, resolveMode, safeBase, versionAddress, withoutTrailingSlashes } from '../run.mjs'
 import { annotations, atLeast, cell, clean, locate, logLine, parseAnswer, sdkVersionOf, summary } from '../report.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -391,5 +391,12 @@ describe('report helpers', () => {
     const text = summary({ mode: 'status', label: 'board 1.0.0', base: BASE, before: 'draft', after: 'draft', ok: true, title: 'Status: board 1.0.0', next: '' }, {})
     assert.match(text, /\| Status \| draft \|/)
     assert.ok(!text.includes('**Next:**'))
+  })
+})
+
+describe('withoutTrailingSlashes', () => {
+  it('drops only the slashes at the end', () => {
+    const cases = [['', ''], ['/', ''], ['///', ''], ['https://a', 'https://a'], ['https://a/', 'https://a'], ['https://a/b//', 'https://a/b'], ['/a', '/a'], ['a/ ', 'a/ ']]
+    for (const [text, expected] of cases) assert.equal(withoutTrailingSlashes(text), expected)
   })
 })

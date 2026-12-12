@@ -12,6 +12,13 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const SAFE_ARG = /^[0-9A-Za-z@._/\\-]+$/
 
 /** An input as GitHub passes it to a JavaScript action, trimmed, or the fallback when it is empty. */
+/** `text` without the slashes at its end, read without a backtracking regular expression. */
+export function withoutTrailingSlashes(text) {
+  let end = text.length
+  while (end > 0 && text[end - 1] === '/') end--
+  return text.slice(0, end)
+}
+
 export function input(env, name, fallback = '') {
   const value = env[`INPUT_${name.replace(/ /g, '_').toUpperCase()}`]
   return value === undefined || value.trim() === '' ? fallback : value.trim()
@@ -55,7 +62,7 @@ export function versionAddress(base, manifest) {
     throw new Error('The manifest describes no package under "publish", with a name and a version.')
   }
   if (typeof developer !== 'string') return undefined
-  return `${base.replace(/\/+$/, '')}/shapes/${encodeURIComponent(developer)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
+  return `${withoutTrailingSlashes(base)}/shapes/${encodeURIComponent(developer)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
 }
 
 /** ShapeHub's own address for the hosted services (THU-860). Any other Hypersona serves ShapeHub at {base}/shapes. */
@@ -71,7 +78,7 @@ const HUBS = new Map([
  */
 export function publishedAddress(base, manifest) {
   const under = versionAddress(base, manifest)
-  const hub = HUBS.get(base.replace(/\/+$/, ''))
+  const hub = HUBS.get(withoutTrailingSlashes(base))
   if (!under || !hub || manifest.publish?.address !== 'shapehub') return under
   const { name, version } = manifest.publish
   return `${hub}/${encodeURIComponent(manifest.developer)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
@@ -136,7 +143,7 @@ export async function main(deps = {}) {
     return code
   }
   try {
-    const base = input(env, 'base').replace(/\/+$/, '')
+    const base = withoutTrailingSlashes(input(env, 'base'))
     const key = input(env, 'publish-key')
     if (key) log(`::add-mask::${key}`)
     if (!safeBase(base)) throw new Error('base is an https address with no user, query or fragment, such as https://app.hypersona.org.')
